@@ -204,7 +204,7 @@
             <label for="startingAmount">Starting amount for the week:</label>
             <div class="money-input">
                 <span>$</span>
-                <input type="number" id="startingAmount" min="0" step="0.01" inputmode="decimal" placeholder="1000.00">
+                <input type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" id="startingAmount" placeholder="1000.00">
             </div>
         </div>
 
@@ -217,7 +217,7 @@
                 <div class="day-name">Sunday</div>
                 <div class="spending-input">
                     <label>Spending:</label>
-                    <input type="number" id="Sunday" min="0" step="0.01" value="" placeholder="0.00">
+                    <input type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" id="Sunday" value="" placeholder="0.00">
                 </div>
                 <div class="remaining-balance">
                     <label>Remaining:</label>
@@ -228,7 +228,7 @@
                 <div class="day-name">Monday</div>
                 <div class="spending-input">
                     <label>Spending:</label>
-                    <input type="number" id="Monday" min="0" step="0.01" value="" placeholder="0.00">
+                    <input type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" id="Monday" value="" placeholder="0.00">
                 </div>
                 <div class="remaining-balance">
                     <label>Remaining:</label>
@@ -239,7 +239,7 @@
                 <div class="day-name">Tuesday</div>
                 <div class="spending-input">
                     <label>Spending:</label>
-                    <input type="number" id="Tuesday" min="0" step="0.01" value="" placeholder="0.00">
+                    <input type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" id="Tuesday" value="" placeholder="0.00">
                 </div>
                 <div class="remaining-balance">
                     <label>Remaining:</label>
@@ -250,7 +250,7 @@
                 <div class="day-name">Wednesday</div>
                 <div class="spending-input">
                     <label>Spending:</label>
-                    <input type="number" id="Wednesday" min="0" step="0.01" value="" placeholder="0.00">
+                    <input type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" id="Wednesday" value="" placeholder="0.00">
                 </div>
                 <div class="remaining-balance">
                     <label>Remaining:</label>
@@ -261,7 +261,7 @@
                 <div class="day-name">Thursday</div>
                 <div class="spending-input">
                     <label>Spending:</label>
-                    <input type="number" id="Thursday" min="0" step="0.01" value="" placeholder="0.00">
+                    <input type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" id="Thursday" value="" placeholder="0.00">
                 </div>
                 <div class="remaining-balance">
                     <label>Remaining:</label>
@@ -272,7 +272,7 @@
                 <div class="day-name">Friday</div>
                 <div class="spending-input">
                     <label>Spending:</label>
-                    <input type="number" id="Friday" min="0" step="0.01" value="" placeholder="0.00">
+                    <input type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" id="Friday" value="" placeholder="0.00">
                 </div>
                 <div class="remaining-balance">
                     <label>Remaining:</label>
@@ -283,7 +283,7 @@
                 <div class="day-name">Saturday</div>
                 <div class="spending-input">
                     <label>Spending:</label>
-                    <input type="number" id="Saturday" min="0" step="0.01" value="" placeholder="0.00">
+                    <input type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" id="Saturday" value="" placeholder="0.00">
                 </div>
                 <div class="remaining-balance">
                     <label>Remaining:</label>
@@ -317,7 +317,38 @@
         let startingAmount = DEFAULT_START;
 
         let database, spendingRef, startingRef;
-        let isUpdating = false;   // guards against the Firebase echo while we write
+        let latestData = null;        // most recent copy of the cloud data
+        let pendingRemote = false;    // cloud changed while you were typing; apply when done
+        const saveTimers = {};        // one short save delay per day
+
+        // Turn whatever is in a box into a number ("$12.50" -> 12.5, "" -> 0).
+        function parseAmount(text) {
+            const n = parseFloat(String(text == null ? '' : text).replace(/[^0-9.]/g, ''));
+            return isNaN(n) ? 0 : n;
+        }
+
+        function anyInputFocused() {
+            const el = document.activeElement;
+            return !!(el && el.tagName === 'INPUT');
+        }
+
+        // Copy the cloud data into the boxes - but never while a box is being
+        // typed in. Changing the page under the iPad keyboard is what can leave
+        // the boxes refusing input, so we wait until the keyboard is closed.
+        function applyRemoteData() {
+            if (anyInputFocused()) { pendingRemote = true; return; }
+            pendingRemote = false;
+            const data = latestData;
+            days.forEach(function (day) {
+                const input = document.getElementById(day);
+                if (input) input.value = (data && data[day] != null) ? data[day] : '';
+            });
+            const v = parseAmount(data && data.startingAmount);
+            startingAmount = (v > 0) ? v : DEFAULT_START;
+            const startInput = document.getElementById('startingAmount');
+            if (startInput) startInput.value = startingAmount;
+            drawChart();
+        }
 
         // ---- Firebase setup -------------------------------------------------
         const firebaseConfig = {
@@ -340,28 +371,12 @@
                     startingRef = spendingRef.child('startingAmount');
 
                     // Whenever the cloud data changes (this or any other device),
-                    // mirror it into the inputs. If a day is empty (a reset), clear it.
+                    // remember it and show it once no box is being typed in.
+                    // The starting amount lives in the same place, so one
+                    // listener covers both.
                     spendingRef.on('value', function (snapshot) {
-                        if (isUpdating) return;
-                        const data = snapshot.val();
-                        days.forEach(function (day) {
-                            const input = document.getElementById(day);
-                            if (!input) return;
-                            if (document.activeElement === input) return; // don't overwrite while typing
-                            input.value = (data && data[day] != null) ? data[day] : '';
-                        });
-                        drawChart();
-                    });
-
-                    // Starting amount: keep every device showing the same value.
-                    startingRef.on('value', function (snapshot) {
-                        const v = parseFloat(snapshot.val());
-                        startingAmount = (v > 0) ? v : DEFAULT_START;
-                        const input = document.getElementById('startingAmount');
-                        if (input && document.activeElement !== input) {
-                            input.value = startingAmount;
-                        }
-                        drawChart();
+                        latestData = snapshot.val();
+                        applyRemoteData();
                     });
                 } catch (err) {
                     console.error('Firebase init failed:', err);
@@ -375,17 +390,29 @@
         // ---- Saving ---------------------------------------------------------
         function saveData(day, value) {
             if (!spendingRef) return;
-            isUpdating = true;
             spendingRef.child(day).set(value)
                 .then(function () {
-                    isUpdating = false;
                     showSyncStatus('Saved \u2713');
                 })
                 .catch(function (error) {
-                    isUpdating = false;
                     showSyncStatus('Error saving');
                     console.error('Error saving:', error);
                 });
+        }
+
+        // Save a moment after you stop typing, instead of on every keystroke.
+        function queueSave(day) {
+            clearTimeout(saveTimers[day]);
+            saveTimers[day] = setTimeout(function () { flushSave(day); }, 700);
+        }
+
+        // Save right now (used when you leave a box or press Next/Done).
+        function flushSave(day) {
+            if (!saveTimers[day]) return;
+            clearTimeout(saveTimers[day]);
+            saveTimers[day] = null;
+            const input = document.getElementById(day);
+            if (input) saveData(day, input.value);
         }
 
         function saveStartingAmount(value) {
@@ -453,7 +480,7 @@
             days.forEach(function (day) {
                 balances.push(currentBalance);
                 const input = document.getElementById(day);
-                const daySpending = input ? (parseFloat(input.value) || 0) : 0;
+                const daySpending = input ? parseAmount(input.value) : 0;
                 currentBalance -= daySpending;
                 remaining.push(currentBalance);
             });
@@ -537,27 +564,26 @@
                 return;
             }
 
-            // Clear locally right away so the screen responds instantly.
+            // Clear locally right away so the screen responds instantly, and
+            // cancel any save still waiting to go out.
             days.forEach(function (day) {
+                clearTimeout(saveTimers[day]);
+                saveTimers[day] = null;
                 const input = document.getElementById(day);
                 if (input) input.value = '';
             });
             drawChart();
 
             // Clear only the seven day entries in the cloud; the starting amount
-            // (stored beside them) is left alone. Guard the echo so the
-            // listener doesn't fight us.
+            // (stored beside them) is left alone.
             if (spendingRef) {
                 const cleared = {};
                 days.forEach(function (day) { cleared[day] = null; });
-                isUpdating = true;
                 spendingRef.update(cleared)
                     .then(function () {
-                        isUpdating = false;
                         showSyncStatus('Daily spending cleared \u2713');
                     })
                     .catch(function (error) {
-                        isUpdating = false;
                         showSyncStatus('Error: ' + error.message);
                         console.error('Error clearing data:', error);
                     });
@@ -574,7 +600,7 @@
 
                 // While typing: redraw right away so you see the effect.
                 startInput.addEventListener('input', function () {
-                    const v = parseFloat(startInput.value);
+                    const v = parseAmount(startInput.value);
                     if (v > 0) {
                         startingAmount = v;
                         drawChart();
@@ -583,25 +609,54 @@
 
                 // When finished (tap Done / leave the box): save and sync.
                 startInput.addEventListener('change', function () {
-                    const v = parseFloat(startInput.value);
+                    const v = parseAmount(startInput.value);
                     if (!(v > 0)) {
                         startInput.value = startingAmount;   // ignore blanks / zero
                         return;
                     }
                     startingAmount = v;
+                    startInput.value = v;
                     drawChart();
                     saveStartingAmount(v);
                 });
+
+                startInput.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter') { e.preventDefault(); startInput.blur(); }
+                });
             }
 
-            days.forEach(function (day) {
+            days.forEach(function (day, i) {
                 const input = document.getElementById(day);
-                if (input) {
-                    input.addEventListener('input', function (e) {
-                        saveData(day, e.target.value);
-                        drawChart();
-                    });
-                }
+                if (!input) return;
+
+                input.addEventListener('input', function () {
+                    drawChart();        // totals update as you type
+                    queueSave(day);     // cloud save waits until you pause
+                });
+
+                input.addEventListener('blur', function () { flushSave(day); });
+
+                // Next key on the keyboard jumps to the following day, so you
+                // don't have to close the keyboard and tap the next box.
+                input.addEventListener('keydown', function (e) {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    flushSave(day);
+                    const next = document.getElementById(days[i + 1]);
+                    if (next) { next.focus(); } else { input.blur(); }
+                });
+            });
+
+            // When the keyboard closes: show any changes that arrived from other
+            // devices while you were typing, and nudge the page back into place
+            // (works around the iPad bug where the page stays shifted after the
+            // keyboard closes and taps stop reaching the boxes).
+            document.addEventListener('focusout', function () {
+                setTimeout(function () {
+                    if (anyInputFocused()) return;
+                    window.scrollTo(window.scrollX, window.scrollY);
+                    if (pendingRemote) applyRemoteData();
+                }, 150);
             });
 
             drawChart();
